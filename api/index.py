@@ -231,71 +231,57 @@ def lookup(raw):
         **brand()
     }
 
-def handler(request):
-    """Vercel Python serverless handler."""
-    try:
-        path = request.path
-        qs = parse_qs(request.query_string.decode() if hasattr(request.query_string, 'decode') else str(request.query_string))
-        parts = [p for p in path.split("/") if p]
 
-        def json_response(status, payload):
-            body = json.dumps(payload, ensure_ascii=False, indent=2)
-            return Response(
-                body,
-                status=status,
-                headers={
-                    "Content-Type": "application/json; charset=utf-8",
-                    "Access-Control-Allow-Origin": "*",
-                    "Cache-Control": "no-store",
-                }
-            )
+class handler(BaseHTTPRequestHandler):
+    def _send(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
-        if request.method == "OPTIONS":
-            return Response("", status=200, headers={
-                "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Methods": "GET, OPTIONS",
-                "Access-Control-Allow-Headers": "Content-Type",
-            })
+    def do_GET(self):
+        try:
+            parsed = urlparse(self.path)
+            qs = parse_qs(parsed.query)
+            parts = [p for p in parsed.path.split("/") if p]
 
-        if not parts or parts == ["api"]:
-            return json_response(200, {
-                "status": "ok",
-                "name": "Parivahan Mobile Lookup API",
-                "usage": "/api?rc=MH12DE1433",
-                **brand()
-            })
+            if not parts or parts == ["api"]:
+                return self._send(200, {
+                    "status": "ok",
+                    "name": "Parivahan Mobile Lookup API",
+                    "usage": "/api?rc=MH12DE1433",
+                    **brand()
+                })
 
-        reg = None
-        if "rc" in qs:
-            reg = qs["rc"][0]
-        elif len(parts) >= 2:
-            reg = parts[-1]
+            reg = None
+            if "rc" in qs:
+                reg = qs["rc"][0]
+            elif len(parts) >= 2:
+                reg = parts[-1]
 
-        if not reg:
-            return json_response(400, {
+            if not reg:
+                return self._send(400, {
+                    "success": False,
+                    "error": "Pass ?rc=MH12DE1433",
+                    **brand()
+                })
+
+            res = lookup(reg)
+            return self._send(200 if res["success"] else 422, res)
+        except Exception as e:
+            return self._send(500, {
                 "success": False,
-                "error": "Pass ?rc=MH12DE1433",
-                **brand()
+                "error": str(e),
+                "traceback": traceback.format_exc()[:1000],
             })
 
-        res = lookup(reg)
-        return json_response(200 if res["success"] else 422, res)
-
-    except Exception as e:
-        return json_response(500, {
-            "success": False,
-            "error": str(e),
-            "traceback": traceback.format_exc()[:1000],
-        })
-
-
-# Vercel uses the BaseHTTPRequestHandler pattern via its own Response wrapper.
-# The handler above handles Vercel's request object directly.
-from http.server import BaseHTTPRequestHandler
-
-class Response:
-    """Minimal response shim for compatibility if needed."""
-    def __init__(self, body, status=200, headers=None):
-        self.body = body
-        self.status_code = status
-        self.headers = headers or {}
+    def do_OPTIONS(self):
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
